@@ -34,7 +34,7 @@ function hoeren(){
       var el=document.getElementById("live"); if(el) el.textContent=(text+" "+zwischen).trim().split(" ").slice(-14).join(" ")||"…";
       var z=document.getElementById("zaehl"); if(z) z.textContent=woerter(text+" "+zwischen).length+" Wörter";
     };
-    R.onerror=function(e){ if(e&&e.error==="not-allowed"){ S.micBroken=true; save(); laeuft=false; } };
+    R.onerror=function(e){ if(e&&e.error==="not-allowed"){ laeuft=false; } };
     R.onend=function(){ if(laeuft){ try{ R.start(); }catch(e){} } };
     R.start();
   }catch(e){}

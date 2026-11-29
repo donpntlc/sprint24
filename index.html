@@ -2140,7 +2140,10 @@ function voiceHelp(open){
 
 /* ---------------- Spracherkennung ---------------- */
 const SRC = window.SpeechRecognition || window.webkitSpeechRecognition || null;
-function micOK(){ return !!SRC && S.mic!==false && !S.micBroken && !cfg().nomic; }
+if(S.micBroken){ delete S.micBroken; }
+if(!S.micFix1){ delete S.mic; S.micFix1=1; }
+let micPause=false;
+function micOK(){ return !!SRC && S.mic!==false && !micPause && !cfg().nomic; }
 let REC=null, recBusy=false;
 function lev(a,b){
   const m=a.length,n=b.length; if(!m) return n; if(!n) return m;
@@ -2176,38 +2179,47 @@ function wordDiff(heard, target){
     return `<span style="color:${ok?"var(--accent)":"var(--bad)"}">${w}</span>`;
   }).join(" ");
 }
-function listen(target, onDone, statusId){
+function listen(target, onDone, statusId, _retry){
   if(!SRC) return onDone(null);
-  try{
-    if(REC) try{ REC.abort(); }catch(e){}
-    REC=new SRC();
-    REC.lang=cfg().mic; REC.interimResults=true; REC.maxAlternatives=4; REC.continuous=false;
-    recBusy=true;
-    const st=()=>document.getElementById(statusId||"micst");
-    if(st()) st().textContent="H\u00f6re zu \u2026";
-    let finals=[];
-    REC.onresult=ev=>{
-      for(let i=ev.resultIndex;i<ev.results.length;i++){
-        const r=ev.results[i];
-        if(r.isFinal){ for(let k=0;k<r.length;k++) finals.push(r[k].transcript); }
-        else if(st()) st().textContent="\u201e"+r[0].transcript+"\u201c";
-      }
-    };
-    REC.onerror=e=>{
-      recBusy=false;
-      if(e.error==="not-allowed"||e.error==="service-not-allowed"){ S.micBroken=true; save(); }
-      if(st()) st().textContent = e.error==="not-allowed"
-        ? "Mikrofon nicht erlaubt \u2014 in den Einstellungen freigeben"
-        : "Hat nicht geklappt ("+e.error+")";
-      onDone(null, e.error);
-    };
-    REC.onend=()=>{
-      recBusy=false;
-      if(finals.length) onDone(judge(finals, target));
-      else if(st() && st().textContent.indexOf("nicht erlaubt")<0) st().textContent="Nichts geh\u00f6rt \u2014 nochmal?";
-    };
-    REC.start();
-  }catch(e){ recBusy=false; onDone(null,"start"); }
+  const st=()=>document.getElementById(statusId||"micst");
+  // laufende Wiedergabe stoppen — auf dem iPhone blockiert sie sonst das Mikrofon
+  try{ if(window.ttsStop) ttsStop(); }catch(e){}
+  try{ speechSynthesis.cancel(); }catch(e){}
+  if(REC){ try{ REC.onresult=REC.onerror=REC.onend=null; REC.abort(); }catch(e){} REC=null; }
+  if(st()) st().textContent="Mikrofon startet \u2026";
+  setTimeout(()=>{
+    try{
+      const R=new SRC(); REC=R;
+      R.lang=cfg().mic; R.interimResults=true; R.maxAlternatives=4; R.continuous=false;
+      recBusy=true;
+      let finals=[], fehler=false;
+      R.onstart=()=>{ if(st()) st().textContent="H\u00f6re zu \u2026 jetzt sprechen"; };
+      R.onresult=ev=>{
+        for(let i=ev.resultIndex;i<ev.results.length;i++){
+          const r=ev.results[i];
+          if(r.isFinal){ for(let k=0;k<r.length;k++) finals.push(r[k].transcript); }
+          else if(st()) st().textContent="\u201e"+r[0].transcript+"\u201c";
+        }
+      };
+      R.onerror=e=>{
+        if(REC!==R) return;
+        fehler=true; recBusy=false;
+        if(!_retry && (e.error==="service-not-allowed"||e.error==="audio-capture"||e.error==="aborted"||e.error==="network")){
+          return setTimeout(()=>listen(target,onDone,statusId,true),500);
+        }
+        if(st()) st().textContent = e.error==="not-allowed"||e.error==="service-not-allowed"
+          ? "Mikrofon blockiert \u2014 nochmal \ud83c\udfa4 antippen oder in Safari erlauben"
+          : e.error==="no-speech" ? "Nichts geh\u00f6rt \u2014 nochmal \ud83c\udfa4 antippen" : "Hat nicht geklappt \u2014 nochmal \ud83c\udfa4 antippen";
+      };
+      R.onend=()=>{
+        if(REC!==R) return;
+        recBusy=false; REC=null;
+        if(finals.length) onDone(judge(finals, target));
+        else if(!fehler && st()) st().textContent="Nichts geh\u00f6rt \u2014 nochmal \ud83c\udfa4 antippen";
+      };
+      R.start();
+    }catch(e){ recBusy=false; if(st()) st().textContent="Mikrofon startet nicht \u2014 nochmal antippen"; }
+  }, 250);
 }
 function stopListen(){ try{ if(REC) REC.stop(); }catch(e){} }
 
@@ -3135,7 +3147,7 @@ function drillCard(){
   }
   countdown(!istSpr()?12000:st==="lesen"?4000:9000);
 }
-function noVoice(){ S.mic=false; save(); drillCard(); }
+function noVoice(){ micPause=true; drillCard(); }
 function drillCheck(){
   const c=D.q[D.i];
   const raw=(document.getElementById("ans")||{value:""}).value;
@@ -3451,7 +3463,7 @@ applyTheme();
 home();
 </script>
 <script>
-const APPV="20261120134413";
+const APPV="20261129193829";
 function updCheck(){ try{ fetch("version.txt?"+Date.now(),{cache:"no-store"}).then(r=>r.ok?r.text():"").then(t=>{ t=(t||"").trim(); if(t && t!==APPV){ const k="upd-"+t; if(!sessionStorage.getItem(k)){ sessionStorage.setItem(k,"1"); location.reload(); } } }).catch(()=>{}); }catch(e){} }
 updCheck(); document.addEventListener("visibilitychange",()=>{ if(!document.hidden) updCheck(); });
 </script>
